@@ -1,0 +1,8 @@
+first_visit_weekday,new_visitors,carted,purchased,pct_new_visitor_to_purchase
+Sunday,177185,4475,1218,0.687
+Monday,223188,6180,2062,0.924
+Tuesday,224736,6371,2132,0.949
+Wednesday,216977,6097,2062,0.95
+Thursday,210617,5790,1777,0.844
+Friday,193628,4990,1474,0.761
+Saturday,161249,3819,994,0.616
