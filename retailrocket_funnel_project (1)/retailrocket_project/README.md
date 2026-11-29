@@ -1,94 +1,88 @@
-# RetailRocket Clickstream Funnel & Retention Analysis (SQL)
+# Online Retail: Repeat Purchase, RFM & Cohort Retention (SQL)
 
-**Dataset:** [RetailRocket E-commerce Dataset](https://www.kaggle.com/datasets/retailrocket/ecommerce-dataset) — 2,756,101 real anonymized clickstream events (`view`, `addtocart`, `transaction`) from 1,407,580 visitors on a live e-commerce site, May–Sep 2015 (4.5 months). Only `events.csv` was used.
+**Dataset:** UCI Online Retail (also on Kaggle). 541,909 invoice lines from a UK online gift retailer, Dec 2010 to Dec 2011.
 
-**Goal:** Analyze the true multi-step behavioral funnel (View → Cart → Purchase) at both the visitor level and the session level, quantify return-visitor retention, and surface product-level drop-off — all in SQL.
+**Goal:** Where do customers drop off after their first purchase, which customers drive revenue, and how does retention evolve by acquisition month? All analysis in SQL (SQLite).
 
-This is a companion to my [Online Retail funnel project](../sql_project) — that one used transactional (post-purchase) data; this one uses pre-purchase clickstream/behavioral data, which is the format Project Aurora's segmentation logic was actually designed to run on.
-
----
-
-## 1. Data
-Raw events: `2,756,101` rows — `2,664,312 views`, `69,332 addtocart`, `22,457 transaction`. No nulls, no cleaning required beyond type casting (unlike the Online Retail dataset). Timestamps are UNIX epoch ms, converted to real datetimes at load.
-
-## 2. Visitor-Level Funnel (`sql/02_visitor_funnel.sql`)
-Did each of the 1.4M visitors ever view, cart, and purchase — anywhere in the 4.5-month window?
-
-| Stage | Visitors | Conversion from previous stage |
-|---|---|---|
-| Viewed | 1,404,179 | — |
-| Added to Cart | 37,722 | **2.69%** |
-| Purchased | 11,719 | 31.07% |
-
-Overall view→purchase: **0.84%**. As expected for browse-heavy e-commerce, the big drop is View→Cart (97%+ of viewers never add anything to a cart) — very different from the Online Retail funnel, where the biggest drop was between 1st and 2nd purchase. This is the real "top of funnel vs. loyalty" contrast worth explaining in interviews.
-
-![Visitor Funnel](output/visitor_funnel_chart.png)
-
-**Weekday cut:** conversion (new visitor → ever purchased) is meaningfully higher for visitors who first arrived on a **weekday (0.76%–0.95%)** vs. a **weekend (0.62%–0.69%, Saturday lowest)** — a pattern that would directly inform *when* to run acquisition campaigns or push notifications.
-
-![Weekday Conversion](output/weekday_conversion_chart.png)
-
-## 3. Session-Level Funnel (`sql/03_sessionization_funnel.sql`)
-The raw data has **no session ID** — I built one using pure SQL window functions: a new session starts after 30+ minutes of visitor inactivity (industry-standard timeout), implemented with `LAG()` + a running `SUM()` over ordered timestamps (no procedural loop).
-
-| | |
-|---|---|
-| Total sessions | 1,761,676 |
-| Avg. events / session | 1.56 |
-| Sessions reaching cart | 43,924 (2.49%) |
-| Sessions reaching purchase | 14,297 (0.81%) |
-| Cart → Purchase (per session) | **32.55%** |
-
-Note this is the query I'd point to first in an interview — sessionizing raw event logs from scratch with window functions is a very common real-world SQL interview task, and this project actually does it.
-
-## 4. Return-Visitor Retention (`sql/04_retention.sql`)
-Day-N retention = % of visitors who generated *any* event exactly N days after their first-ever event.
-
-| Day 1 | Day 7 | Day 30 |
-|---|---|---|
-| 2.76% | 0.54% | 0.13% |
-
-Retention decays extremely fast — consistent with an anonymous, cookie-based visitor ID (no login), where most "visitors" are one-time or infrequent browsers rather than a logged-in user base. I also built a full weekly cohort retention triangle (`output/weekly_cohort_heatmap.png`) — visible in every single cohort, Week 0→1 retention is already down to 3–10%, meaning any re-engagement lever (notification, retargeting) needs to fire within days, not weeks, to have a chance of working.
-
-![Cohort Retention](output/weekly_cohort_heatmap.png)
-
-## 5. Item-Level Funnel (`sql/05_item_funnel.sql`)
-Aggregated views/carts/purchases per item to find both the highest-abandonment products (many carts, ~0% converting to purchase — 5 items had 20+ carts and **zero** purchases) and the top sellers.
-
-![Top Items](output/top_items_chart.png)
-
-**Data-quality note (worth mentioning if asked):** a few items show cart→purchase conversion **over 100%** (e.g., item `213834`: 17 carts, 92 purchases). This isn't a bug — it means some visitors purchased without a logged `addtocart` event in this window (e.g., re-purchase of a previously carted item outside the tracked period, or a direct-buy flow). Flagging this instead of silently averaging over it is itself a useful analyst instinct.
+This is the transactional (post-purchase) half of the project. The clickstream (pre-purchase) half on RetailRocket is in the main folder of this repo.
 
 ---
 
-## Tech stack
-SQL (SQLite dialect — CTEs, window functions: `LAG`, `NTILE`-style running `SUM`, self-joins), Python (pandas for load, matplotlib for charts).
+## 1. Cleaning (`sql/01_clean_data.sql`)
+
+| Step | Rows |
+|---|---:|
+| Raw rows | 541,909 |
+| Missing CustomerID (can't segment, dropped) | 135,080 |
+| Cancellation rows (InvoiceNo starts with "C") | 9,288 |
+| Also dropped: Quantity ≤ 0 or UnitPrice ≤ 0 | |
+| **Clean rows** | **397,884** |
+
+Clean data: **4,338 customers, 18,532 invoices, about £8.9M revenue.**
+
+## 2. Repeat-purchase funnel (`sql/02_repeat_purchase_funnel.sql`)
+
+| Orders placed | Customers | % of all | Drop from previous |
+|---|---:|---:|---:|
+| 1+ | 4,338 | 100% | |
+| 2+ | 2,845 | 65.6% | **34.4%** |
+| 3+ | 2,010 | 46.3% | 29.4% |
+| 5+ | 1,114 | 25.7% | 44.6% |
+| 10+ | 391 | 9.0% | 64.9% |
+
+**34% of customers never place a second order.** The first-to-second purchase step is the key loyalty lever: a customer who reaches order 2 is much more likely to reach order 3.
+
+![Repeat purchase funnel](output/repeat_purchase_funnel.png)
+
+## 3. RFM segmentation (`sql/03_rfm_segmentation.sql`)
+
+Recency = days since last purchase (from 2011-12-10), Frequency = distinct invoices, Monetary = total revenue. Each is scored 1 to 5 with `NTILE(5)`. Recency is ordered descending, so fewer days = higher score.
+
+| Segment | Customers | % customers | Avg recency (days) | Avg orders | Avg spend (£) | % revenue |
+|---|---:|---:|---:|---:|---:|---:|
+| Champions | 1,006 | 23.2% | 13 | 10.7 | 5,827 | **65.8%** |
+| Loyal | 947 | 21.8% | 35 | 3.8 | 1,562 | 16.6% |
+| At Risk | 649 | 15.0% | 149 | 3.4 | 1,377 | 10.0% |
+| Hibernating / Lost | 1,087 | 25.1% | 218 | 1.1 | 415 | 5.1% |
+| Need Attention | 341 | 7.9% | 52 | 1.1 | 382 | 1.5% |
+| New / Promising | 308 | 7.1% | 18 | 1.3 | 306 | 1.1% |
+
+**23% of customers (Champions) generate 66% of revenue.** "At Risk" customers (used to buy often, now 149 days silent) hold 10% of revenue and are the clearest win-back target.
+
+![RFM segments](output/rfm_segments.png)
+
+## 4. Monthly cohort retention (`sql/04_cohort_retention.sql`)
+
+Cohort = month of first purchase. Retention = % of the cohort that buys again N months later.
+
+- Month-1 retention for 2011 cohorts sits around **15 to 24%**: most new customers don't come back the next month.
+- The Dec 2010 cohort retains far better (about 35 to 40%). This is partly because the data starts in Dec 2010, so that "cohort" includes existing loyal customers, not only new ones (left-censoring).
+- The last value in every row is low because **Dec 2011 has only 9 days of data**. It's a partial month, not a real drop.
+
+![Cohort retention](output/cohort_retention_heatmap.png)
+
+---
+
+## Known limitations
+- About 25% of rows have no CustomerID and are excluded, so results describe identified customers only.
+- Dec 2010 cohort is contaminated by pre-existing customers; Dec 2011 is a partial month.
+- RFM segment rules are a judgement call; NTILE splits ties arbitrarily at boundaries.
+
+## Reproduce
+```
+python load_data.py online_retail.csv   # builds online_retail.db
+# then run sql/01 -> 04 in order
+```
 
 ## Files
 ```
 sql/
   01_clean_data.sql
-  02_visitor_funnel.sql
-  03_sessionization_funnel.sql   <- sessionizes raw clickstream from scratch
-  04_retention.sql
-  05_item_funnel.sql
+  02_repeat_purchase_funnel.sql
+  03_rfm_segmentation.sql
+  04_cohort_retention.sql
 output/
-  *.csv                           <- every query's real output
-  visitor_funnel_chart.png, weekday_conversion_chart.png,
-  weekly_cohort_heatmap.png, top_items_chart.png
+  *.csv       <- every query's real output
+  repeat_purchase_funnel.png, rfm_segments.png, cohort_retention_heatmap.png
+load_data.py
 ```
-
-## Reproducing the database
-The SQLite db (~250MB with indexes) isn't included in this package. To rebuild it:
-```python
-import pandas as pd, sqlite3
-df = pd.read_csv('events.csv')  # download from Kaggle: retailrocket/ecommerce-dataset
-df['event_datetime'] = pd.to_datetime(df['timestamp'], unit='ms')
-conn = sqlite3.connect('retailrocket.db')
-df.to_sql('events_raw', conn, if_exists='replace', index=False)
-conn.execute("CREATE INDEX idx_visitor ON events_raw(visitorid)")
-conn.execute("CREATE INDEX idx_event ON events_raw(event)")
-conn.execute("CREATE INDEX idx_ts ON events_raw(timestamp)")
-conn.commit()
-```
-Then run the `.sql` files in order (01 → 05) against `retailrocket.db`.
