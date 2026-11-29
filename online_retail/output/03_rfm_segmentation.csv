@@ -1,0 +1,7 @@
+segment,customers,pct_customers,avg_recency_days,avg_orders,avg_spend_gbp,pct_revenue
+Champions,1006,23.2,13.0,10.7,5827.0,65.8
+Loyal,947,21.8,35.0,3.8,1562.0,16.6
+At Risk,649,15.0,149.0,3.4,1377.0,10.0
+Hibernating / Lost,1087,25.1,218.0,1.1,415.0,5.1
+Need Attention,341,7.9,52.0,1.1,382.0,1.5
+New / Promising,308,7.1,18.0,1.3,306.0,1.1
